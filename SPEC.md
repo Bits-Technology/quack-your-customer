@@ -16,7 +16,7 @@ learning in simulation), given to the robot as a skill named `bow`.
 | What | Where |
 |---|---|
 | Robot software (daemon, `pep` CLI, simulator twin) | this repo, `Bits-Technology/quack-your-customer`, fork of `pollen-robotics/microduck` |
-| Training code | `Bits-Technology/pep-compliance-training`, fork of `pollen-robotics/microduck_rl`, branch `pep-view`. Checked out beside this repo, which is where `scripts/duck-sim` looks for it |
+| Training code | `Bits-Technology/pep-compliance-training`, fork of `pollen-robotics/microduck_rl`, branch `pep`. Checked out beside this repo, which is where `scripts/duck-sim` looks for it |
 
 Training needs an NVIDIA GPU. The twin (`pep wake`) does not.
 
