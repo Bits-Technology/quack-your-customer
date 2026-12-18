@@ -6,6 +6,12 @@
 #   scripts/duck-sim ctl health   # anything robotctl does
 #   scripts/duck-sim down
 #
+# And a skateboard for it — the one Pep is learning to ride, parked beside it until asked for:
+#
+#   DUCK_SIM_BOARD=1 scripts/duck-sim     # the same, with the board in the room
+#   scripts/duck-sim board mount 0.2      # slide it under the standing duck, rolling at 0.2 m/s
+#   scripts/duck-sim board push 0.3       # shove the board; `board park` takes it away again
+#
 # And the same duck reachable from outside this machine, signed in to a Hugging Face account the
 # way a real one is:
 #
@@ -745,6 +751,16 @@ start_body() {
     if grep -q -- '"--view"' "$RL/src/mjlab_microduck/sim/body_server.py" 2>/dev/null; then
         view_args="--view ${DUCK_SIM_VIEW:-follow}"
     fi
+    # **The board, when asked for.** `DUCK_SIM_BOARD=1` parks a skateboard beside the first duck;
+    # `scripts/duck-sim board mount` then slides it under the duck's feet. Opt in, because a duck
+    # sent walking would otherwise find it in the way. Refused, not ignored, against a simulator
+    # that predates the board — the same reasoning as the camera flags below.
+    board_args=""
+    if [ "${DUCK_SIM_BOARD:-0}" = 1 ]; then
+        grep -q -- '"--board"' "$RL/src/mjlab_microduck/sim/body_server.py" 2>/dev/null \
+            || die "the simulator at $RL has no skateboard (no --board in its body server). Update it, or unset DUCK_SIM_BOARD."
+        board_args="--board"
+    fi
     cam_args=""
     if [ -n "$CAMERAS" ]; then
         cam_args="--cameras $CAMERAS --frame-port $FRAME_PORT --camera-fps 30"
@@ -752,7 +768,7 @@ start_body() {
     # shellcheck disable=SC2086
     $SETSID nohup "$PY_BIN" -m mjlab_microduck.sim.body_server \
         --port "$PORT" --ducks "$DUCKS" --keyframe "${DUCK_SIM_KEYFRAME:-SIT}" $HEADLESS $scene_arg \
-        $cam_args $view_args \
+        $cam_args $view_args $board_args \
         > "$STATE/body.log" 2>&1 &
     echo $! > "$STATE/body.pid"
     if ! wait_for_port; then
@@ -845,6 +861,40 @@ if abs(vx) >= 0.05 and moved < 0.25 * abs(vx) * 8:
           "docs/design/simulation.md, \"Ways to pick the wrong model\".")
 PY
     say "stopped — the intent expires on its own"
+}
+
+# The hand that puts the duck on its skateboard, shoves the board, and takes it away again. None of
+# it goes through the daemon: a robot cannot sense a board, so this talks to the simulated body
+# directly, on the duck's own port, with an op `robotd` never sends.
+#
+#   board mount [m/s]   slide the board under the standing duck, both rolling at that speed
+#   board scooter       fold the duck's left leg and put the board, at rest, under that foot
+#   board push [m/s]    shove the board along the way it rolls (negative: the other way)
+#   board park          take the board away and set the duck back on the floor
+#   board               where the board is and how fast it rolls
+board() {
+    action="${1:-state}"
+    case "$action" in
+        mount|scooter|push|park|state) ;;
+        *) die "unknown board command '$action'. Try: mount [m/s], scooter, push [m/s], park, or nothing for its state" ;;
+    esac
+    [ -S "$SOCK" ] || die "no duck. \`DUCK_SIM_BOARD=1 scripts/duck-sim\` first."
+    "$(sim_python)" - "$PORT" "$action" "${2:-0}" <<'PY'
+import json, socket, sys
+port, action, speed = int(sys.argv[1]), sys.argv[2], float(sys.argv[3])
+body = socket.create_connection(("127.0.0.1", port)).makefile("rw")
+def ask(request):
+    body.write(json.dumps(request) + "\n"); body.flush()
+    return json.loads(body.readline())
+ask({"op": "hello", "protocol": 1, "joints": 15})
+answer = ask({"op": "board", "action": action, "speed": speed})
+if "error" in answer:
+    hint = " Start the twin with DUCK_SIM_BOARD=1." if "no skateboard" in answer["error"] else ""
+    sys.exit(f"   {answer['error']}.{hint}")
+state = ask({"op": "board", "action": "state"})
+where = "under the duck" if state["mounted"] else "parked"
+print(f"   the board is {where}, rolling at {state['speed']:+.2f} m/s")
+PY
 }
 
 # How fast the world is actually running. The daemons' loops are wall-clock, so a simulator below
@@ -1225,6 +1275,7 @@ case "${1:-up}" in
     shell)   shift; shell "$@" ;;
     down)    down_containers; down ;;
     drive)   shift; drive "$@" ;;
+    board)   shift; board "$@" ;;
     ctl)     shift; ctl "$@" ;;
     stand)   stand && sleep 6 && upright ;;
     status)  ctl health | head -4; upright ;;
@@ -1232,5 +1283,5 @@ case "${1:-up}" in
     log)     tail -f "$STATE/robotd.log" ;;
     simlog)  tail -f "$STATE/body.log" ;;
     realtime) realtime ;;
-    *)       die "unknown command '$1'. Try: up, boot, shell, down, stand, drive, monitor, ctl, log, simlog, status, realtime" ;;
+    *)       die "unknown command '$1'. Try: up, boot, shell, down, stand, drive, board, monitor, ctl, log, simlog, status, realtime" ;;
 esac
