@@ -352,7 +352,7 @@ TOML
         sed -e "s|/sounds/DUCK|/sounds/$name|" -e "s|/DUCK-tof.sock|/$name-tof.sock|" \
             "$STATE/robotd.toml" > "$STATE/robotd-$name.toml"
         if [ -n "$carried" ]; then
-            printf '\n# Skills added with `policy add`, kept across wakes by scripts/duck-sim.\n%s\n' \
+            printf '\n# Skills added with "policy add", kept across wakes by scripts/duck-sim.\n%s\n' \
                 "$carried" >> "$STATE/robotd-$name.toml"
             say "$name keeps its skills: $(printf '%s\n' "$carried" | sed -n 's/^name = "\(.*\)"/\1/p' | tr '\n' ' ')"
         fi
