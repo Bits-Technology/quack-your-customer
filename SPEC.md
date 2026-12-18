@@ -1,4 +1,4 @@
-# Pep's polite bow
+# Pep's polite bow, and what comes after
 
 What we are building on top of the upstream Microduck stack, what exists so far, and what is next.
 This page is for anyone working in this repo. Personal setup (which machine trains, local
@@ -75,6 +75,100 @@ ONNX still runs on the twin, where the daemon keeps the mouth at home.
 On the merged twin (2026-12-17), `pep do bow` with the 50° export: 52.4° on the twin's own pitch
 reading (it reads about 2.2° standing), held 3 s with the trunk at 113 mm, upright again by 4 s.
 The 37.5° v4 export read 40°, and the v3 export 35.8°.
+
+## Skating (started 2026-12-17)
+
+The next trick: Pep on a skateboard. The board is not built yet; it will probably be 3D printed.
+Training has started on a placeholder so that the simulation can inform the print.
+
+- **The board:** `src/mjlab_microduck/robot/skateboard.py` in the training fork. A 200 × 80 mm
+  deck, 80 g, on four free-spinning wheels with fixed axles (it rolls straight; no steering),
+  deck top 31 mm above the floor. The model is generated from the numbers in that file.
+- **The stance:** sideways, as a skater stands, so the board rolls along Pep's left-right axis.
+  At the standing pose the soles are 54 mm long and 126 mm apart outside to outside.
+- **Step 1, task `Mjlab-SkateStand-Flat-MicroDuck`** (`microduck_skate_stand_env_cfg.py`,
+  `tests/test_skate_stand_cfg.py`): stay standing on a board that starts rolling at up to
+  0.6 m/s (0.3 for skate-v1) and is shoved under the duck. It is the bow task with the flag held at zero, moved
+  onto the deck, so the policy has the bow's 65 inputs and 15 outputs. The policy cannot sense
+  the board. Touching the floor ends the episode. Deck grip, board weight, wheel drag and
+  placement on the deck are randomised; the deck's size is fixed per run.
+- **Check a checkpoint:** `uv run python scripts/skate_eval.py <model_N.pt> [none|play|train] [coast m/s]`
+  for SkateStand, `uv run python scripts/skate_try_eval.py <task id> <model_N.pt>` for the mount
+  and push tasks. Runs land in `logs/rsl_rl/skate_*/`.
+- **The other tasks** (`microduck_skate_mount_env_cfg.py`, `microduck_skate_push_env_cfg.py`,
+  `tests/test_skate_push_mount_cfg.py`): `Mjlab-SkateMount-Flat-MicroDuck` steps up onto the
+  board from the floor, and `Mjlab-SkatePush-Scooter-MicroDuck` / `-Sideways-` get the board
+  moving. In the push tasks the twist asks for a board speed of 0.1–0.5 m/s.
+
+| Run | Result |
+|---|---|
+| skate-v1 | 1500 iterations, 2026-12-17. In training, about 78% of episodes last the full 10 s with shoves at full strength (board jolted by up to 0.4 m/s every 2–4 s); most failures are stepping off the board, few are tipping over. In `skate_eval.py`, 30 s each: no shoves, no falls, feet within 19 mm of their spot, trunk within 4° of upright; training-strength shoves, no falls; play-strength shoves (every 0.7–1.5 s), one fall |
+
+### The board on the twin
+
+The twin can have the board too. `DUCK_SIM_BOARD=1 pep wake` parks it beside Pep; the simulated
+body (`sim/body_server.py` in the training fork) then takes a `board` op that the daemon never
+sends, reached through `scripts/duck-sim board` here:
+
+```sh
+pep ctl policy add skate <path/to/skate.onnx> --hold 20 --unwind 1
+pep do skate && sleep 1.5 && pep sim board mount 0.2   # board under the feet, rolling at 0.2 m/s
+pep sim board push 0.3                                 # shove the board
+pep sim board park                                     # take it away, Pep back on the floor
+```
+
+`mount` lifts a standing duck by the deck's height and slides the board in sideways, as the
+training task places it; nothing can climb onto the board by itself. Checked 2026-12-17 with the
+skate-v1 export: Pep rides at 0.2 m/s for the skill's 20 s, upright within 3°, through a shove
+each way. The twin's wheels have no drag, so there the board keeps its speed; in training the
+drag is randomised and usually stops it within a second, so skate-v1 has mostly seen a board
+that is nearly still. When the skill ends on the board, the ordinary standing policy keeps Pep on
+it but creeps along the deck.
+
+### The night of 2026-12-17: six unattended runs
+
+All at 4096 ducks, 14,500 iterations together, 7 h 45 min on the desktop.
+
+| Run | What it tried | Result |
+|---|---|---|
+| skate-v2 | SkateStand for a real slow roll: starting speeds up to 0.6 m/s (was 0.3), wheel drag at most 1e-4 N·m (was 4e-4), 3000 iterations | **Works.** `skate_eval.py`, 30 s each: no falls with no shoves, training shoves or play shoves; trunk within 9° under play shoves; board up to 0.6 m/s |
+| push-scooter-v1 | Push off facing down the board: left foot on the deck (leg folded by the deck's height), right foot on the floor; the twist's x is the speed. 3000 iterations | **Pushes, too fast.** 16 ducks × 20 s: asked 0.30 m/s on average, board did 0.28, within 0.1 m/s 93% of the time, no falls. But it paddles at about 5.4 strokes a second (measured on the twin), with the board's speed swinging between 0 and 0.37 m/s on each stroke |
+| mount-v1 | Step up onto the board from the floor, 2500 iterations | **Half.** A foot on the deck 92% of the time, both feet 4%; both got on at some point in 21 of 32 episodes, then one stepped off again. The reward pays enough for one foot |
+| push-sideways-v1 | Push off from the sideways stance (the twist's y), 3000 iterations | **Failed.** The board did 0.00 m/s. With both feet on the deck there is nothing to push against; dropped |
+| skate-v2-deck-200x100 | SkateStand on a wider deck, 1500 iterations | No falls, except one under play shoves |
+| skate-v2-deck-240x100 | SkateStand on a longer and wider deck, 1500 iterations | No falls |
+
+The three deck sizes are too close to choose between on 30 s per shove setting. Another size
+for one run: `PEP_DECK_LENGTH_MM`, `PEP_DECK_WIDTH_MM`, given to training and to its evaluation
+alike.
+
+### Pushing on the twin
+
+`pep sim board scooter` is the hand for the push stance: it folds the standing duck's left leg
+and puts the board, at rest, under that foot, pointing the way the duck faces. It has to follow
+the skill's start at once; 1.5 s late and Pep has fallen over on the bare floor.
+
+```sh
+pep ctl policy add push <path/to/push-scooter.onnx> --hold 20 --unwind 1 \
+    --command 0.3,0,0 --command-min 0,0,0 --command-max 0.5,0,0
+pep do push --command 0.3,0,0 && pep sim board scooter
+pep sim board park
+```
+
+Checked 2026-12-18 with the push-scooter-v1 export, without a window: asked 0.3 m/s the board
+does 0.19–0.27, asked 0.5 it does 0.47–0.49, leaning 5–8°, no falls in the skill's 20 s, and
+Pep stands on the floor again after `park`.
+
+### Next
+
+- push-scooter-v2: pay for gliding between strokes and penalise fast changes of the pushing
+  leg's commands, for fewer and longer strokes.
+- The mount reward, so that one foot on the deck is not enough.
+- Still planned: a slope, and steering, which needs a board with tilting axles.
+
+On a flat floor, standing on a board rolling at a steady speed is the same problem as standing
+on a still one, so "riding" has no task of its own; skate-v2 covers it. Nothing about the board
+has been checked against a real print.
 
 ## Putting a trained bow on the twin
 
